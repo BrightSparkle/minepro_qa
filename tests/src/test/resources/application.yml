@@ -1,0 +1,4 @@
+minepro:
+  base-url: ${MINEPRO_BASE_URL}
+  username: ${MINEPRO_USERNAME}
+  password: ${MINEPRO_PASSWORD}
