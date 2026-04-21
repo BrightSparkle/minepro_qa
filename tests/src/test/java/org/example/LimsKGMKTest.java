@@ -3,6 +3,7 @@ package org.example;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.example.model.AssayDataResponse;
 import org.example.utils.InsecureSSLContext;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -129,9 +130,15 @@ public class LimsKGMKTest {
             }
         } finally {
             int statusCode = errorCode == 0 ? response.statusCode() : errorCode;
-
-            log.info("Статус-код: {}", statusCode);
-
+            switch (statusCode) {
+                case 200:
+                    AssayDataResponse assayDataResponse = objectMapper.readValue(response.body(), AssayDataResponse.class);
+                    log.info(assayDataResponse.toString());
+                    break;
+                case 204:
+                    log.info("Данных нет. Дальнейшая работа невозможна");
+                    break;
+            }
             assertTrue(statusCode >= 200 && statusCode < 300,
                     "Ожидался успешный код 2xx, получен " + statusCode);
         }
