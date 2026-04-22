@@ -2,3 +2,12 @@ minepro:
   base-url: ${MINEPRO_BASE_URL}
   username: ${MINEPRO_USERNAME}
   password: ${MINEPRO_PASSWORD}
+
+  oauth:
+    base-url: ${MINEPRO_OAUTH_BASE_URL}
+    username: ${MINEPRO_OAUTH_USERNAME}
+    password: ${MINEPRO_OAUTH_PASSWORD}
+
+logging:
+  level:
+    org.example: INFO
