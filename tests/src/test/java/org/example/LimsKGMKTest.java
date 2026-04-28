@@ -3,11 +3,12 @@ package org.example;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
-import org.example.model.AssayDataResponse;
+import org.example.model.*;
 import org.example.utils.InsecureSSLContext;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 import javax.net.ssl.SSLContext;
@@ -16,6 +17,10 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -39,7 +44,9 @@ public class LimsKGMKTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private HttpClient httpClient;
-    private String accessToken; // токен, полученный при логине
+    private String accessToken;
+    private AssayDataResponse assayDataResponse;
+    private String contentProfile;
 
     @BeforeAll
     void setUp() {
@@ -61,6 +68,30 @@ public class LimsKGMKTest {
         } catch (Exception e) {
             throw new RuntimeException("Failed to build OAuth login request", e);
         }
+    }
+
+    private HttpRequest buildPostRequest(String endpoint, String body) {
+        return HttpRequest.newBuilder()
+                .uri(URI.create(oauthBaseUrl + endpoint))
+                .header("Content-Type", JSON_CONTENT_TYPE)
+                .header("Content-Profile", contentProfile)
+                .header("Authorization", "Bearer " + accessToken)
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+    }
+
+    private String extractContentProfile(String oauthUsername) {
+        return oauthUsername.substring(0, oauthUsername.lastIndexOf("_"));
+    }
+
+    private int processBusinessException(IOException e) {
+        log.error(e.getMessage(), e);
+        Matcher m = Pattern.compile("\\b(\\d{3})\\b").matcher(e.getMessage());
+        int errorCode = 0;
+        if (m.find()) {
+            errorCode = Integer.parseInt(m.group(1));
+        }
+        return errorCode;
     }
 
     @Test
@@ -107,40 +138,99 @@ public class LimsKGMKTest {
         log.info("Тест 2: Получение проб и изменение их статуса");
         log.info("Вызов {}", PROBES_ENDPOINT);
 
-        String contentProfile = oauthUsername.substring(0, oauthUsername.lastIndexOf("_"));
+        contentProfile = extractContentProfile(oauthUsername);
 
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(oauthBaseUrl + PROBES_ENDPOINT))
-                .header("Content-Type", JSON_CONTENT_TYPE)
-                .header("Content-Profile", contentProfile)
-                .header("Authorization", "Bearer " + accessToken)
-                .POST(HttpRequest.BodyPublishers.ofString("{}"))
-                .build();
-
+        HttpRequest request = buildPostRequest(PROBES_ENDPOINT, "{}");
         HttpResponse<String> response = null;
         int errorCode = 0;
 
         try {
             response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
         } catch (IOException e) {
-            log.error(e.getMessage(), e);
-            Matcher m = Pattern.compile("\\b(\\d{3})\\b").matcher(e.getMessage());
-            if (m.find()) {
-                errorCode = Integer.parseInt(m.group(1));
-            }
+            errorCode = processBusinessException(e);
         } finally {
             int statusCode = errorCode == 0 ? response.statusCode() : errorCode;
             switch (statusCode) {
                 case 200:
-                    AssayDataResponse assayDataResponse = objectMapper.readValue(response.body(), AssayDataResponse.class);
+                    assayDataResponse = objectMapper.readValue(response.body(), AssayDataResponse.class);
                     log.info(assayDataResponse.toString());
                     break;
                 case 204:
+                    assayDataResponse = null;
                     log.info("Данных нет. Дальнейшая работа невозможна");
                     break;
             }
             assertTrue(statusCode >= 200 && statusCode < 300,
                     "Ожидался успешный код 2xx, получен " + statusCode);
+        }
+    }
+
+    @Test
+    @Order(3)
+    @DisplayName("TC-003: Отправка результатов анализов и изменение статуса заказа")
+    void testLimsPostAnalyses() throws Exception {
+        log.info("Тест 3: Отправка результатов анализов");
+
+        if (assayDataResponse == null || assayDataResponse.data() == null || assayDataResponse.data().assayOrders() == null) {
+            log.warn("Нет данных для отправки анализов. Тест пропускается.");
+            return;
+        }
+
+        List<LimsPostAnalysesRequest.MnprOrder> mnprOrders = new ArrayList<>();
+
+        String readyDt = ZonedDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX"));
+
+        for (AssayDataResponse.AssayOrder assayOrder : assayDataResponse.data().assayOrders()) {
+            for (AssayDataResponse.Order order : assayOrder.orders()) {
+                List<LimsPostAnalysesRequest.MnproProbe> mnproProbes = new ArrayList<>();
+                for (AssayDataResponse.Probe probe : order.probes()) {
+                    List<LimsPostAnalysesRequest.MnprResult> results = new ArrayList<>();
+                    List<String> elements = order.elements();
+                    for (int i = 0; i < elements.size(); i++) {
+                        String element = elements.get(i);
+                        element = element.substring(0, 1).toUpperCase() + element.substring(1).toLowerCase();
+                        double value = RESULT + i;
+                        results.add(new LimsPostAnalysesRequest.MnprResult(
+                                ACTION,
+                                element,
+                                METHOD,
+                                readyDt,
+                                value,
+                                UNIT
+                        ));
+                    }
+
+                    mnproProbes.add(new LimsPostAnalysesRequest.MnproProbe(
+                            probe.prbasyId(),
+                            STATUS,
+                            results
+                    ));
+                }
+                mnprOrders.add(new LimsPostAnalysesRequest.MnprOrder(
+                        order.asyorId(),
+                        mnproProbes
+                ));
+            }
+        }
+
+        LimsPostAnalysesRequest requestBody = new LimsPostAnalysesRequest(mnprOrders);
+        String jsonRequest = objectMapper.writeValueAsString(requestBody);
+        log.info("Отправляемый JSON: {}", jsonRequest);
+
+        HttpRequest request = buildPostRequest(POST_ANALYSES_ENDPOINT, jsonRequest);
+        HttpResponse<String> response = null;
+
+        int errorCode = 0;
+
+        try {
+            response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            log.info("Ответ от сервера: {}", response.body());
+        } catch (IOException e) {
+            errorCode = processBusinessException(e);
+        } finally {
+            int statusCode = errorCode == 0 ? response.statusCode() : errorCode;
+            log.info("Статус-код отправки анализов: {}", statusCode);
+            assertEquals(204, statusCode);
         }
     }
 }
