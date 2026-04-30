@@ -6,6 +6,7 @@ import org.example.utils.InsecureSSLContext;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 import javax.net.ssl.SSLContext;
@@ -76,7 +77,7 @@ public class MineProLoginTest {
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
         log.info("TC-001: Получен статус-код: {}", response.statusCode());
-        assertEquals(200, response.statusCode(), "Не удалось загрузить главную страницу");
+        assertEquals(HttpStatus.OK.value(), response.statusCode(), "Не удалось загрузить главную страницу");
         log.info("TC-001: Тест пройден успешно");
     }
 
@@ -91,7 +92,7 @@ public class MineProLoginTest {
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
         log.info("TC-002: Получен статус-код: {}", response.statusCode());
-        assertEquals(200, response.statusCode());
+        assertEquals(HttpStatus.OK.value(), response.statusCode());
 
         String body = response.body();
         log.info("TC-002: Получен ответ: {}...", body.length() > 50 ? body.substring(0, 50) : body);
@@ -116,7 +117,7 @@ public class MineProLoginTest {
         HttpResponse<String> response = httpClientWithoutCookies.send(request, HttpResponse.BodyHandlers.ofString());
 
         log.info("TC-003: Получен статус-код: {}", response.statusCode());
-        assertEquals(200, response.statusCode());
+        assertEquals(HttpStatus.OK.value(), response.statusCode());
 
         String body = response.body();
         log.info("TC-003: Получен ответ: {}...", body.length() > 50 ? body.substring(0, 50) : body);

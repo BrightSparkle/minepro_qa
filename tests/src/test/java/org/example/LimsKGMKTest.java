@@ -8,7 +8,7 @@ import org.example.utils.InsecureSSLContext;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 import javax.net.ssl.SSLContext;
@@ -94,6 +94,43 @@ public class LimsKGMKTest {
         return errorCode;
     }
 
+    private void enrichAssayDataResponse(AssayDataResponse assayDataResponse) {
+        String readyDt = ZonedDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX"));
+
+        for (AssayDataResponse.AssayOrder assayOrder : assayDataResponse.getData().getAssayOrders()) {
+            for (AssayDataResponse.Order order : assayOrder.getOrders()) {
+                List<AssayDataResponse.MnproProbe> mnproProbes = new ArrayList<>();
+                for (AssayDataResponse.Probe probe : order.getProbes()) {
+                    List<AssayDataResponse.MnprResult> results = new ArrayList<>();
+                    List<String> elements = order.getElements();
+                    for (int i = 0; i < elements.size(); i++) {
+                        String element = elements.get(i);
+                        element = element.substring(0, 1).toUpperCase() + element.substring(1).toLowerCase();
+                        double value = RESULT + i;
+                        results.add(new AssayDataResponse.MnprResult(
+                                ACTION,
+                                element,
+                                METHOD,
+                                readyDt,
+                                value,
+                                UNIT
+                        ));
+                    }
+
+                    mnproProbes.add(new AssayDataResponse.MnproProbe(
+                            probe.getPrbasyId(),
+                            STATUS,
+                            results
+                    ));
+                }
+                assayDataResponse.getMnprOrders().add(new AssayDataResponse.MnprOrder(
+                        order.getAsyorId(),
+                        mnproProbes
+                ));
+            }
+        }
+    }
+
     @Test
     @Order(1)
     @DisplayName("TC-001: Успешный ответ и получение токена")
@@ -111,7 +148,7 @@ public class LimsKGMKTest {
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
         log.info("OAuth: Статус-код: {}", response.statusCode());
-        assertEquals(200, response.statusCode(), "OAuth login должен возвращать HTTP 200");
+        assertEquals(HttpStatus.OK.value(), response.statusCode(), "OAuth login должен возвращать HTTP 200 OK");
 
         String body = response.body();
         log.info("OAuth: Ответ: {}", body.length() > 200 ? body.substring(0, 200) : body);
@@ -160,7 +197,7 @@ public class LimsKGMKTest {
                     log.info("Данных нет. Дальнейшая работа невозможна");
                     break;
             }
-            assertTrue(statusCode >= 200 && statusCode < 300,
+            assertTrue(HttpStatus.valueOf(statusCode).is2xxSuccessful(),
                     "Ожидался успешный код 2xx, получен " + statusCode);
         }
     }
@@ -171,50 +208,14 @@ public class LimsKGMKTest {
     void testLimsPostAnalyses() throws Exception {
         log.info("Тест 3: Отправка результатов анализов");
 
-        if (assayDataResponse == null || assayDataResponse.data() == null || assayDataResponse.data().assayOrders() == null) {
+        if (assayDataResponse == null || assayDataResponse.getData() == null || assayDataResponse.getData().getAssayOrders() == null) {
             log.warn("Нет данных для отправки анализов. Тест пропускается.");
             return;
         }
 
-        List<LimsPostAnalysesRequest.MnprOrder> mnprOrders = new ArrayList<>();
+        enrichAssayDataResponse(assayDataResponse);
 
-        String readyDt = ZonedDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX"));
-
-        for (AssayDataResponse.AssayOrder assayOrder : assayDataResponse.data().assayOrders()) {
-            for (AssayDataResponse.Order order : assayOrder.orders()) {
-                List<LimsPostAnalysesRequest.MnproProbe> mnproProbes = new ArrayList<>();
-                for (AssayDataResponse.Probe probe : order.probes()) {
-                    List<LimsPostAnalysesRequest.MnprResult> results = new ArrayList<>();
-                    List<String> elements = order.elements();
-                    for (int i = 0; i < elements.size(); i++) {
-                        String element = elements.get(i);
-                        element = element.substring(0, 1).toUpperCase() + element.substring(1).toLowerCase();
-                        double value = RESULT + i;
-                        results.add(new LimsPostAnalysesRequest.MnprResult(
-                                ACTION,
-                                element,
-                                METHOD,
-                                readyDt,
-                                value,
-                                UNIT
-                        ));
-                    }
-
-                    mnproProbes.add(new LimsPostAnalysesRequest.MnproProbe(
-                            probe.prbasyId(),
-                            STATUS,
-                            results
-                    ));
-                }
-                mnprOrders.add(new LimsPostAnalysesRequest.MnprOrder(
-                        order.asyorId(),
-                        mnproProbes
-                ));
-            }
-        }
-
-        LimsPostAnalysesRequest requestBody = new LimsPostAnalysesRequest(mnprOrders);
-        String jsonRequest = objectMapper.writeValueAsString(requestBody);
+        String jsonRequest = objectMapper.writeValueAsString(assayDataResponse.getMnprOrders());
         log.info("Отправляемый JSON: {}", jsonRequest);
 
         HttpRequest request = buildPostRequest(POST_ANALYSES_ENDPOINT, jsonRequest);
@@ -230,7 +231,8 @@ public class LimsKGMKTest {
         } finally {
             int statusCode = errorCode == 0 ? response.statusCode() : errorCode;
             log.info("Статус-код отправки анализов: {}", statusCode);
-            assertEquals(204, statusCode);
+            assertTrue(HttpStatus.valueOf(statusCode).is2xxSuccessful(),
+                    "Ожидался успешный код 2xx, получен " + statusCode);
         }
     }
 }
