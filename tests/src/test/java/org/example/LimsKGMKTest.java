@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.example.model.*;
+import org.example.view.*;
 import org.example.utils.InsecureSSLContext;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -47,6 +48,7 @@ public class LimsKGMKTest {
     private String accessToken;
     private AssayDataResponse assayDataResponse;
     private String contentProfile;
+    private ProbesModel probesModel;
 
     @BeforeAll
     void setUp() {
@@ -94,41 +96,101 @@ public class LimsKGMKTest {
         return errorCode;
     }
 
-    private void enrichAssayDataResponse(AssayDataResponse assayDataResponse) {
-        String readyDt = ZonedDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX"));
+    private void fillModelFromResponse(AssayDataResponseView responseView, ProbesModel model) {
+        if (responseView.getData() == null || responseView.getData().getAssayOrders() == null) return;
+        List<ProbesModel.OrderInfo> orders = new ArrayList<>();
+        for (AssayDataResponseView.AssayOrder assayOrder : responseView.getData().getAssayOrders()) {
+            for (AssayDataResponseView.Order order : assayOrder.getOrders()) {
+                ProbesModel.OrderInfo orderInfo = new ProbesModel.OrderInfo();
+                // asyorId -> orderId (единое название)
+                orderInfo.setOrderId(order.getAsyorId());
+                orderInfo.setStartDate(order.getStartDate());
+                orderInfo.setActor(order.getActor());
+                orderInfo.setName(order.getName());
+                orderInfo.setStatus(order.getStatus());
+                orderInfo.setControlKinds(order.getControlKinds());
+                orderInfo.setElements(order.getElements());
 
-        for (AssayDataResponse.AssayOrder assayOrder : assayDataResponse.getData().getAssayOrders()) {
-            for (AssayDataResponse.Order order : assayOrder.getOrders()) {
-                List<AssayDataResponse.MnproProbe> mnproProbes = new ArrayList<>();
-                for (AssayDataResponse.Probe probe : order.getProbes()) {
-                    List<AssayDataResponse.MnprResult> results = new ArrayList<>();
-                    List<String> elements = order.getElements();
-                    for (int i = 0; i < elements.size(); i++) {
-                        String element = elements.get(i);
-                        element = element.substring(0, 1).toUpperCase() + element.substring(1).toLowerCase();
-                        double value = RESULT + i;
-                        results.add(new AssayDataResponse.MnprResult(
-                                ACTION,
-                                element,
-                                METHOD,
-                                readyDt,
-                                value,
-                                UNIT
-                        ));
-                    }
-
-                    mnproProbes.add(new AssayDataResponse.MnproProbe(
-                            probe.getPrbasyId(),
-                            STATUS,
-                            results
-                    ));
+                List<ProbesModel.ProbeInfo> probes = new ArrayList<>();
+                for (AssayDataResponseView.Probe probe : order.getProbes()) {
+                    ProbesModel.ProbeInfo probeInfo = new ProbesModel.ProbeInfo();
+                    // prbasyId -> probeId
+                    probeInfo.setProbeId(probe.getPrbasyId());
+                    probeInfo.setGeologicSampleNumber(probe.getGeologicSampleNumber());
+                    probeInfo.setProbeUrgency(probe.getProbeUrgency());
+                    probeInfo.setIsControlSample(probe.getIsControlSample());
+                    probeInfo.setProbeKinds(probe.getProbeKinds());
+                    probeInfo.setProbeStatus(probe.getProbeStatus());
+                    probeInfo.setRegistrationNumberSop(probe.getRegistrationNumberSop());
+                    probeInfo.setGeologicNumberDuplicate(probe.getGeologicNumberDuplicate());
+                    probeInfo.setOreObject(probe.getOreObject());
+                    probeInfo.setRockCode(probe.getRockCode());
+                    // дополнительные поля для запроса пока не заполняем
+                    probes.add(probeInfo);
                 }
-                assayDataResponse.getMnprOrders().add(new AssayDataResponse.MnprOrder(
-                        order.getAsyorId(),
-                        mnproProbes
-                ));
+                orderInfo.setProbes(probes);
+                orders.add(orderInfo);
             }
         }
+        model.setOrders(orders);
+    }
+
+    private void fillRequestSpecificFields(ProbesModel model, String readyDt) {
+        for (ProbesModel.OrderInfo orderInfo : model.getOrders()) {
+            for (ProbesModel.ProbeInfo probeInfo : orderInfo.getProbes()) {
+                probeInfo.setTargetStatus(STATUS); // из констант
+
+                List<ProbesModel.MnprResult> results = new ArrayList<>();
+                for (int i = 0; i < orderInfo.getElements().size(); i++) {
+                    String element = orderInfo.getElements().get(i);
+                    element = element.substring(0, 1).toUpperCase() + element.substring(1).toLowerCase();
+                    double value = RESULT + i;
+                    ProbesModel.MnprResult result = new ProbesModel.MnprResult();
+                    result.setAction(ACTION);
+                    result.setElement(element);
+                    result.setMethod(METHOD);
+                    result.setReadyDt(readyDt);
+                    result.setResult(value);
+                    result.setUnit(UNIT);
+                    results.add(result);
+                }
+                probeInfo.setResults(results);
+            }
+        }
+    }
+
+    private AnalysesRequestView buildRequestFromModel(ProbesModel model) {
+        AnalysesRequestView request = new AnalysesRequestView();
+        List<AnalysesRequestView.MnprOrder> mnprOrders = new ArrayList<>();
+        for (ProbesModel.OrderInfo orderInfo : model.getOrders()) {
+            AnalysesRequestView.MnprOrder mnprOrder = new AnalysesRequestView.MnprOrder();
+            mnprOrder.setOrderId(orderInfo.getOrderId()); // используем единое поле
+
+            List<AnalysesRequestView.MnproProbe> mnproProbes = new ArrayList<>();
+            for (ProbesModel.ProbeInfo probeInfo : orderInfo.getProbes()) {
+                AnalysesRequestView.MnproProbe mnproProbe = new AnalysesRequestView.MnproProbe();
+                mnproProbe.setProbeId(probeInfo.getProbeId());
+                mnproProbe.setStatus(probeInfo.getTargetStatus());
+
+                List<AnalysesRequestView.MnprResult> results = new ArrayList<>();
+                for (ProbesModel.MnprResult modelResult : probeInfo.getResults()) {
+                    AnalysesRequestView.MnprResult result = new AnalysesRequestView.MnprResult();
+                    result.setAction(modelResult.getAction());
+                    result.setElement(modelResult.getElement());
+                    result.setMethod(modelResult.getMethod());
+                    result.setReadyDt(modelResult.getReadyDt());
+                    result.setResult(modelResult.getResult());
+                    result.setUnit(modelResult.getUnit());
+                    results.add(result);
+                }
+                mnproProbe.setMnprResults(results);
+                mnproProbes.add(mnproProbe);
+            }
+            mnprOrder.setMnproProbes(mnproProbes);
+            mnprOrders.add(mnprOrder);
+        }
+        request.setMnprOrders(mnprOrders);
+        return request;
     }
 
     @Test
@@ -176,7 +238,6 @@ public class LimsKGMKTest {
         log.info("Вызов {}", PROBES_ENDPOINT);
 
         contentProfile = extractContentProfile(oauthUsername);
-
         HttpRequest request = buildPostRequest(PROBES_ENDPOINT, "{}");
         HttpResponse<String> response = null;
         int errorCode = 0;
@@ -187,15 +248,14 @@ public class LimsKGMKTest {
             errorCode = processBusinessException(e);
         } finally {
             int statusCode = errorCode == 0 ? response.statusCode() : errorCode;
-            switch (statusCode) {
-                case 200:
-                    assayDataResponse = objectMapper.readValue(response.body(), AssayDataResponse.class);
-                    log.info(assayDataResponse.toString());
-                    break;
-                case 204:
-                    assayDataResponse = null;
-                    log.info("Данных нет. Дальнейшая работа невозможна");
-                    break;
+            if (statusCode == 200) {
+                AssayDataResponseView responseView = objectMapper.readValue(response.body(), AssayDataResponseView.class);
+                probesModel = new ProbesModel();
+                fillModelFromResponse(responseView, probesModel);
+                log.info("Модель заполнена: заказов - {}", probesModel.getOrders().size());
+            } else if (statusCode == 204) {
+                probesModel = null;
+                log.info("Данных нет. Дальнейшая работа невозможна");
             }
             assertTrue(HttpStatus.valueOf(statusCode).is2xxSuccessful(),
                     "Ожидался успешный код 2xx, получен " + statusCode);
@@ -208,19 +268,19 @@ public class LimsKGMKTest {
     void testLimsPostAnalyses() throws Exception {
         log.info("Тест 3: Отправка результатов анализов");
 
-        if (assayDataResponse == null || assayDataResponse.getData() == null || assayDataResponse.getData().getAssayOrders() == null) {
+        if (probesModel == null || probesModel.getOrders().isEmpty()) {
             log.warn("Нет данных для отправки анализов. Тест пропускается.");
             return;
         }
 
-        enrichAssayDataResponse(assayDataResponse);
-
-        String jsonRequest = objectMapper.writeValueAsString(assayDataResponse.getMnprOrders());
+        String readyDt = ZonedDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX"));
+        fillRequestSpecificFields(probesModel, readyDt);
+        AnalysesRequestView requestView = buildRequestFromModel(probesModel);
+        String jsonRequest = objectMapper.writeValueAsString(requestView);
         log.info("Отправляемый JSON: {}", jsonRequest);
 
         HttpRequest request = buildPostRequest(POST_ANALYSES_ENDPOINT, jsonRequest);
         HttpResponse<String> response = null;
-
         int errorCode = 0;
 
         try {
