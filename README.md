@@ -4,7 +4,7 @@
 
 ## 📋 Описание
 
-Проект содержит интеграционные тесты для проверки функциональности входа в систему MinePro.
+Проект содержит интеграционные тесты для проверки функциональности системы MinePro.
 Тесты используют GWT-RPC протокол для взаимодействия с сервером.
 
 ## 🚀 Быстрый старт
@@ -130,7 +130,7 @@ tests/
 | `MINEPRO_OAUTH_GRANT_TYPE` | OAuth grant type | `Grant01` |
 | `MINEPRO_OAUTH_SCOPE` | OAuth scope | `Scope01` |
 | `MINEPRO_OAUTH_USERNAME` | OAuth username | `pep_zf_role` |
-| `MINEPRO_OAUTH_PASSWORD` | OAuth password | `SvWMWhGcVNIhDDT9NoU6y7CaMwRsRZkR22dIjc/bf5I=` |
+| `MINEPRO_OAUTH_PASSWORD` | OAuth password | `password` |
 
 ## 🔒 Безопасность
 
